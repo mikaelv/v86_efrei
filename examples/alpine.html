@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Alpine Linux — v86</title>
+
+<style>
+    :root {
+        --bg:        #0d1117;
+        --panel:     #161b22;
+        --border:    #2b3240;
+        --text:      #c9d1d9;
+        --muted:     #8b949e;
+        --accent:    #3fb950;   /* running  */
+        --accent-2:  #d29922;   /* paused   */
+        --danger:    #f85149;
+        --mono: "SFMono-Regular", "JetBrains Mono", Consolas, "Liberation Mono", monospace;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font-family: var(--mono);
+        font-size: 13px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        min-height: 100vh;
+        gap: 14px;
+        padding: 18px;
+    }
+
+    header {
+        width: 100%;
+        max-width: 760px;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+    }
+    header h1 {
+        font-size: 14px;
+        letter-spacing: .08em;
+        text-transform: uppercase;
+        font-weight: 600;
+        margin: 0;
+    }
+    .status {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 11px;
+        color: var(--muted);
+        margin-left: auto;
+    }
+    .dot {
+        width: 8px; height: 8px; border-radius: 50%;
+        background: var(--accent-2);
+        box-shadow: 0 0 8px currentColor;
+    }
+    .status.running .dot { background: var(--accent); color: var(--accent); }
+    .status.paused  .dot { background: var(--accent-2); color: var(--accent-2); }
+
+    /* Control bar */
+    .controls {
+        width: 100%;
+        max-width: 760px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 8px;
+    }
+    .sep { width: 1px; background: var(--border); margin: 2px 4px; }
+
+    button, label.filebtn {
+        font-family: var(--mono);
+        font-size: 12px;
+        color: var(--text);
+        background: #21262d;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        padding: 6px 11px;
+        cursor: pointer;
+        transition: background .12s, border-color .12s, transform .05s;
+        white-space: nowrap;
+    }
+    button:hover, label.filebtn:hover { background: #2d333b; border-color: #3d4450; }
+    button:active { transform: translateY(1px); }
+    button:disabled { opacity: .4; cursor: not-allowed; }
+    label.filebtn input { display: none; }
+
+    /* Screen */
+    #screen_container {
+        width: 100%;
+        max-width: 760px;
+        background: #000;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        overflow: hidden;
+        min-height: 200px;
+    }
+    #screen_container > div {
+        white-space: pre;
+        font: 14px var(--mono);
+        line-height: 14px;
+        color: #e6e6e6;
+    }
+    #screen_container canvas { display: block; }
+
+    .hint { color: var(--muted); font-size: 11px; max-width: 760px; line-height: 1.5; }
+    .hint code { color: var(--text); }
+</style>
+</head>
+<body>
+
+<header>
+    <h1>Alpine Linux</h1>
+    <span class="status paused" id="status"><span class="dot"></span><span id="status_text">booting…</span></span>
+</header>
+
+<div class="controls">
+    <button id="btn_pause">Pause</button>
+    <button id="btn_reset">Reset</button>
+
+    <div class="sep"></div>
+
+    <button id="btn_save">Save state</button>
+    <button id="btn_restore" disabled>Restore state</button>
+    <button id="btn_download">Save to file</button>
+    <label class="filebtn">Load state<input type="file" id="file_state"></label>
+
+    <div class="sep"></div>
+
+    <label class="filebtn">Mount floppy<input type="file" id="file_floppy"></label>
+    <button id="btn_lock">Lock mouse</button>
+    <button id="btn_full">Fullscreen</button>
+    <button id="btn_shot">Screenshot</button>
+
+    <div class="sep"></div>
+
+    <label class="filebtn">Upload file<input type="file" id="file_upload"></label>
+    <button id="btn_download_file">Download file</button>
+
+</div>
+
+<div id="screen_container">
+    <div style="white-space: pre; font: 14px monospace; line-height: 14px"></div>
+    <canvas style="display:none"></canvas>
+</div>
+
+<p class="hint">
+    Adjust the disk source in the <code>&lt;script&gt;</code> below to point at your Alpine image.
+    Click the screen to capture keyboard/mouse; press <code>Esc</code> to release the pointer.
+</p>
+
+<script src="../build/libv86.js"></script>
+<script>
+"use strict";
+
+window.onload = function() {
+
+    // ---------------------------------------------------------------
+    // EMULATOR CONFIG — adjust the disk source for your Alpine image.
+    // ---------------------------------------------------------------
+    var emulator = window.emulator = new V86({
+        wasm_path: "../build/v86.wasm",
+        memory_size: 512 * 1024 * 1024,
+        vga_memory_size: 8 * 1024 * 1024,
+        screen_container: document.getElementById("screen_container"),
+        bios:     { url: "../bios/seabios.bin" },
+        vga_bios: { url: "../bios/vgabios.bin" },
+
+        // Boot Alpine from an ISO:
+        //cdrom: { url: "../images/alpine.iso" },
+        filesystem: {
+            baseurl: "../images/alpine-rootfs-flat",
+            basefs: "../images/alpine-fs.json",
+        },
+        autostart: true,
+        bzimage_initrd_from_filesystem: true,
+        cmdline: "rw root=host9p rootfstype=9p rootflags=trans=virtio,cache=loose modules=virtio_pci tsc=reliable",
+        initial_state: { url: "../images/alpine-state.bin" },
+
+        // ...or boot from a prebuilt hard-disk image instead (comment out cdrom above):
+        // hda: { url: "../images/alpine-rootfs.img", async: true, size: 536870912 },
+
+        autostart: true,
+    });
+
+    // ---------------------------------------------------------------
+    // Wiring for the control bar
+    // ---------------------------------------------------------------
+    var $ = function(id) { return document.getElementById(id); };
+    var savedState = null;   // in-memory snapshot (ArrayBuffer)
+    var running = true;
+
+    // Status indicator -------------------------------------------------
+    var statusEl = $("status"), statusText = $("status_text");
+    function setStatus(state, text) {
+        statusEl.className = "status " + state;
+        statusText.textContent = text;
+    }
+    emulator.add_listener("emulator-started", function() {
+        running = true;  $("btn_pause").textContent = "Pause"; setStatus("running", "running");
+    });
+    emulator.add_listener("emulator-stopped", function() {
+        running = false; $("btn_pause").textContent = "Resume"; setStatus("paused", "paused");
+    });
+
+    // Pause / Resume ---------------------------------------------------
+    $("btn_pause").onclick = function() {
+        if (running) emulator.stop(); else emulator.run();
+        this.blur();
+    };
+
+    // Reset ------------------------------------------------------------
+    $("btn_reset").onclick = function() {
+        emulator.restart();
+        this.blur();
+    };
+
+    // Save / Restore state (in memory) ---------------------------------
+    $("btn_save").onclick = async function() {
+        savedState = await emulator.save_state();
+        $("btn_restore").disabled = false;
+        console.log("Saved state: " + savedState.byteLength + " bytes");
+        this.blur();
+    };
+    $("btn_restore").onclick = async function() {
+        if (savedState) await emulator.restore_state(savedState);
+        this.blur();
+    };
+
+    // Save state to a downloadable file --------------------------------
+    $("btn_download").onclick = async function() {
+        var state = await emulator.save_state();
+        var a = document.createElement("a");
+        a.download = "alpine-state.bin";
+        a.href = URL.createObjectURL(new Blob([state]));
+        a.click();
+        this.blur();
+    };
+
+    // Load state from a file -------------------------------------------
+    $("file_state").onchange = function() {
+        if (!this.files.length) return;
+        var reader = new FileReader();
+        emulator.stop();
+        reader.onload = async function(e) {
+            await emulator.restore_state(e.target.result);
+            emulator.run();
+        };
+        reader.readAsArrayBuffer(this.files[0]);
+        this.value = "";
+    };
+
+    // Mount a floppy into drive A --------------------------------------
+    $("file_floppy").onchange = function() {
+        if (this.files.length) {
+            emulator.set_fda({ buffer: this.files[0] });
+            console.log("Floppy mounted as /dev/fd0 — mount it in the guest with: mount /dev/fd0 /mnt");
+        }
+        this.value = "";
+    };
+
+    // Lock mouse -------------------------------------------------------
+    $("btn_lock").onclick = function() {
+        if (typeof emulator.lock_mouse === "function") {
+            emulator.lock_mouse();
+        } else {
+            var sc = $("screen_container");
+            if (sc.requestPointerLock) sc.requestPointerLock();
+        }
+        this.blur();
+    };
+
+    // Fullscreen -------------------------------------------------------
+    $("btn_full").onclick = function() {
+        var sc = $("screen_container");
+        if (sc.requestFullscreen) sc.requestFullscreen();
+        this.blur();
+    };
+
+    // Screenshot -------------------------------------------------------
+    $("btn_shot").onclick = function() {
+        if (typeof emulator.screen_make_screenshot === "function") {
+            var img = emulator.screen_make_screenshot();
+            var w = window.open("");
+            if (w && img) w.document.write(img.outerHTML || ("<img src='" + img.src + "'>"));
+        } else {
+            console.warn("screen_make_screenshot not available in this build");
+        }
+        this.blur();
+    };
+
+    // Upload a file INTO the guest (lands at the 9p root -> /mnt/host/<name>)
+    var UPLOAD_DIR = "/root";
+    $("file_upload").onchange = async function() {
+        if (!this.files.length) return;
+        var file = this.files[0];
+        var dest = (UPLOAD_DIR ? UPLOAD_DIR + "/" : "") + file.name;
+        try {
+            var data = new Uint8Array(await file.arrayBuffer());
+            await emulator.create_file(dest, data);
+            console.log("Uploaded " + file.name + " (" + data.length + " bytes). It's at " + dest + " in the guest.");
+        } catch (e) {
+            console.error("Upload failed:", e);
+            alert("Upload failed. Is the 9p filesystem mounted/available in the guest? See console.");
+        }
+        this.value = "";
+    };
+
+    // Download a file OUT of the guest (a file the guest wrote into /mnt/host/)
+    $("btn_download_file").onclick = async function() {
+        var name = prompt("Download which file from the VM?\nPath is relative to the 9p mount (e.g. notes.txt):");
+        if (!name) return;
+        try {
+            var data = await emulator.read_file(name);
+            var a = document.createElement("a");
+            a.download = name.split("/").pop();
+            a.href = URL.createObjectURL(new Blob([data]));
+            a.click();
+        } catch (e) {
+            console.error("Download failed:", e);
+            alert("Couldn't read '" + name + "'. Make sure the guest wrote it into /mnt/host/ first. See console.");
+        }
+        this.blur();
+    };
+
+
+    setStatus("paused", "booting…");
+};
+</script>
+
+</body>
+</html>

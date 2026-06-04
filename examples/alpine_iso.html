@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Alpine Linux (live ISO) — v86</title>
+
+<style>
+    :root {
+        --bg:       #0d1117;
+        --panel:    #161b22;
+        --border:   #2b3240;
+        --text:     #c9d1d9;
+        --muted:    #8b949e;
+        --run:      #3fb950;
+        --pause:    #d29922;
+        --mono: "SFMono-Regular", "JetBrains Mono", Consolas, "Liberation Mono", monospace;
+    }
+    * { box-sizing: border-box; }
+    body {
+        margin: 0; background: var(--bg); color: var(--text);
+        font-family: var(--mono); font-size: 13px;
+        display: flex; flex-direction: column; align-items: center;
+        min-height: 100vh; gap: 14px; padding: 18px;
+    }
+    header { width: 100%; max-width: 760px; display: flex; align-items: center; gap: 12px; }
+    header h1 { font-size: 14px; letter-spacing: .08em; text-transform: uppercase; font-weight: 600; margin: 0; }
+    .status { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); margin-left: auto; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--pause); box-shadow: 0 0 8px currentColor; }
+    .status.running .dot { background: var(--run);   color: var(--run); }
+    .status.paused  .dot { background: var(--pause); color: var(--pause); }
+
+    .controls {
+        width: 100%; max-width: 760px; display: flex; flex-wrap: wrap; gap: 6px;
+        background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 8px;
+    }
+    .sep { width: 1px; background: var(--border); margin: 2px 4px; }
+    button {
+        font-family: var(--mono); font-size: 12px; color: var(--text);
+        background: #21262d; border: 1px solid var(--border); border-radius: 6px;
+        padding: 6px 11px; cursor: pointer; transition: background .12s, border-color .12s, transform .05s;
+        white-space: nowrap;
+    }
+    button:hover { background: #2d333b; border-color: #3d4450; }
+    button:active { transform: translateY(1px); }
+    button:disabled { opacity: .4; cursor: not-allowed; }
+
+    #screen_container {
+        width: 100%; max-width: 760px; background: #000;
+        border: 1px solid var(--border); border-radius: 8px; overflow: hidden; min-height: 200px;
+    }
+    #screen_container > div { white-space: pre; font: 14px var(--mono); line-height: 14px; color: #e6e6e6; }
+    #screen_container canvas { display: block; }
+
+    .hint { color: var(--muted); font-size: 11px; max-width: 760px; line-height: 1.6; }
+    .hint code { color: var(--text); background: #161b22; padding: 1px 5px; border-radius: 4px; }
+    .hint b { color: var(--text); }
+</style>
+</head>
+<body>
+
+<header>
+    <h1>Alpine Linux &mdash; live ISO</h1>
+    <span class="status paused" id="status"><span class="dot"></span><span id="status_text">booting&hellip;</span></span>
+</header>
+
+<div class="controls">
+    <button id="btn_pause">Pause</button>
+    <button id="btn_reset">Reset</button>
+    <div class="sep"></div>
+    <button id="btn_save">Save state</button>
+    <button id="btn_restore" disabled>Restore state</button>
+    <div class="sep"></div>
+    <button id="btn_full">Fullscreen</button>
+</div>
+
+<div id="screen_container">
+    <div></div>
+    <canvas style="display:none"></canvas>
+</div>
+
+<p class="hint">
+    <b>One-time setup:</b> download the 32-bit (x86) Alpine <code>virt</code> ISO into your
+    <code>images/</code> folder and name it <code>alpine-virt-x86.iso</code> (or edit the
+    <code>cdrom.url</code> below). From the v86 root:<br>
+    <code>cd images &amp;&amp; curl -L -o alpine-virt-x86.iso "https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86/$(curl -s https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86/ | grep -o 'alpine-virt-[0-9.]*-x86.iso' | head -1)"</code><br>
+    Serve over a local web server (e.g. <code>make run</code>), open this page, and log in as
+    <b>root</b> (no password). It runs from RAM, so changes vanish on a cold boot &mdash; use
+    <b>Save state</b> to keep a session.
+</p>
+
+<script src="../build/libv86.js"></script>
+<script>
+"use strict";
+
+window.onload = function() {
+    var emulator = window.emulator = new V86({
+        wasm_path: "../build/v86.wasm",
+        memory_size: 512 * 1024 * 1024,
+        vga_memory_size: 8 * 1024 * 1024,
+        screen_container: document.getElementById("screen_container"),
+        bios:     { url: "../bios/seabios.bin" },
+        vga_bios: { url: "../bios/vgabios.bin" },
+
+        // The live Alpine ISO. Loaded fully (no `async`) since it's small (~60 MB)
+        // and that avoids needing HTTP range support from the server.
+        // To stream it instead, add `async: true` (server must support Range requests).
+        cdrom: { url: "../images/alpine-virt-x86.iso" },
+
+        autostart: true,
+    });
+
+    // --- control bar ---------------------------------------------------
+    var $ = function(id) { return document.getElementById(id); };
+    var savedState = null;
+    var running = true;
+
+    var statusEl = $("status"), statusText = $("status_text");
+    function setStatus(state, text) { statusEl.className = "status " + state; statusText.textContent = text; }
+
+    emulator.add_listener("emulator-started", function() {
+        running = true;  $("btn_pause").textContent = "Pause";  setStatus("running", "running");
+    });
+    emulator.add_listener("emulator-stopped", function() {
+        running = false; $("btn_pause").textContent = "Resume"; setStatus("paused", "paused");
+    });
+
+    $("btn_pause").onclick = function() { running ? emulator.stop() : emulator.run(); this.blur(); };
+    $("btn_reset").onclick = function() { emulator.restart(); this.blur(); };
+
+    $("btn_save").onclick = async function() {
+        savedState = await emulator.save_state();
+        $("btn_restore").disabled = false;
+        console.log("Saved state: " + savedState.byteLength + " bytes");
+        this.blur();
+    };
+    $("btn_restore").onclick = async function() {
+        if (savedState) await emulator.restore_state(savedState);
+        this.blur();
+    };
+
+    $("btn_full").onclick = function() {
+        var sc = $("screen_container");
+        if (sc.requestFullscreen) sc.requestFullscreen();
+        this.blur();
+    };
+
+    setStatus("paused", "booting…");
+};
+</script>
+
+</body>
+</html>
