@@ -176,8 +176,8 @@ window.onload = function() {
         bios:     { url: "../bios/seabios.bin" },
         vga_bios: { url: "../bios/vgabios.bin" },
 
-        // Boot Alpine from an ISO:
-        //cdrom: { url: "../images/alpine.iso" },
+        // Boot Alpine from an ISO. Beware ! State is bigger when starting from ISO
+        //cdrom: { url: "../images/alpine-virt-x86.iso" },
         filesystem: {
             baseurl: "../images/alpine-rootfs-flat",
             basefs: "../images/alpine-fs.json",
@@ -185,7 +185,7 @@ window.onload = function() {
         autostart: true,
         bzimage_initrd_from_filesystem: true,
         cmdline: "rw root=host9p rootfstype=9p rootflags=trans=virtio,cache=loose modules=virtio_pci tsc=reliable",
-        initial_state: { url: "../images/alpine-state.bin" },
+        //initial_state: { url: "../images/alpine-state.bin" },
 
         // ...or boot from a prebuilt hard-disk image instead (comment out cdrom above):
         // hda: { url: "../images/alpine-rootfs.img", async: true, size: 536870912 },
